@@ -1,0 +1,828 @@
+<?php
+// =====================================================
+// HR Partner - Кадровое агентство с регистрацией и авторизацией
+// =====================================================
+
+session_start();
+require_once 'config/db.php'; // Подключение к БД (создадим позже)
+
+// Проверка авторизации
+$isLoggedIn = isset($_SESSION['user_id']);
+$currentUser = null;
+if ($isLoggedIn) {
+    $stmt = $pdo->prepare("SELECT * FROM users WHERE id = ?");
+    $stmt->execute([$_SESSION['user_id']]);
+    $currentUser = $stmt->fetch();
+}
+
+// Обработка выхода
+if (isset($_GET['logout'])) {
+    session_destroy();
+    header('Location: index.php');
+    exit;
+}
+
+// Обработка регистрации
+$regError = '';
+$regSuccess = '';
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['register'])) {
+    $full_name = trim($_POST['full_name']);
+    $email = trim($_POST['email']);
+    $password = $_POST['password'];
+    $password_confirm = $_POST['password_confirm'];
+    $role = $_POST['role'];
+    
+    if ($password !== $password_confirm) {
+        $regError = 'Пароли не совпадают';
+    } elseif (strlen($password) < 6) {
+        $regError = 'Пароль должен быть не менее 6 символов';
+    } else {
+        $stmt = $pdo->prepare("SELECT id FROM users WHERE email = ?");
+        $stmt->execute([$email]);
+        if ($stmt->fetch()) {
+            $regError = 'Пользователь с таким email уже существует';
+        } else {
+            $password_hash = password_hash($password, PASSWORD_DEFAULT);
+            $stmt = $pdo->prepare("INSERT INTO users (full_name, email, password_hash, role, created_at) VALUES (?, ?, ?, ?, NOW())");
+            if ($stmt->execute([$full_name, $email, $password_hash, $role])) {
+                $regSuccess = 'Регистрация успешна! Теперь вы можете войти.';
+            } else {
+                $regError = 'Ошибка регистрации';
+            }
+        }
+    }
+}
+
+// Обработка входа
+$loginError = '';
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['login'])) {
+    $email = trim($_POST['email']);
+    $password = $_POST['password'];
+    
+    $stmt = $pdo->prepare("SELECT * FROM users WHERE email = ?");
+    $stmt->execute([$email]);
+    $user = $stmt->fetch();
+    
+    if ($user && password_verify($password, $user['password_hash'])) {
+        $_SESSION['user_id'] = $user['id'];
+        $_SESSION['user_name'] = $user['full_name'];
+        $_SESSION['user_role'] = $user['role'];
+        header('Location: index.php');
+        exit;
+    } else {
+        $loginError = 'Неверный email или пароль';
+    }
+}
+
+// Обработка отклика на вакансию
+$responseMessage = '';
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['respond_vacancy']) && $isLoggedIn && $currentUser['role'] === 'candidate') {
+    $vacancy_id = intval($_POST['vacancy_id']);
+    $cover_letter = trim($_POST['cover_letter']);
+    
+    $stmt = $pdo->prepare("INSERT INTO responses (vacancy_id, candidate_id, cover_letter, status, created_at) VALUES (?, ?, ?, 'new', NOW())");
+    if ($stmt->execute([$vacancy_id, $currentUser['id'], $cover_letter])) {
+        $responseMessage = '<div class="alert success">✅ Отклик отправлен! Менеджер свяжется с вами.</div>';
+    } else {
+        $responseMessage = '<div class="alert error">❌ Ошибка при отправке отклика</div>';
+    }
+}
+
+// Обработка изменения статуса отклика (только для менеджера)
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_response_status']) && $isLoggedIn && $currentUser['role'] === 'recruiter') {
+    $response_id = intval($_POST['response_id']);
+    $new_status = $_POST['new_status'];
+    
+    $stmt = $pdo->prepare("UPDATE responses SET status = ?, updated_at = NOW() WHERE id = ?");
+    $stmt->execute([$new_status, $response_id]);
+    $responseMessage = '<div class="alert success">📌 Статус отклика обновлён</div>';
+}
+?>
+
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>HR Partner | Кадровое агентство</title>
+    <meta name="description" content="Профессиональный подбор персонала. Регистрация, отклики на вакансии, личный кабинет менеджера.">
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            background: #ffffff;
+            color: #1a1f2e;
+            line-height: 1.5;
+            scroll-behavior: smooth;
+        }
+
+        .container {
+            max-width: 1280px;
+            margin: 0 auto;
+            padding: 0 32px;
+        }
+
+        h1 {
+            font-size: 3rem;
+            line-height: 1.2;
+            margin-bottom: 24px;
+        }
+
+        h2 {
+            font-size: 2rem;
+            margin-bottom: 16px;
+        }
+
+        .btn {
+            display: inline-block;
+            padding: 10px 24px;
+            border-radius: 8px;
+            font-weight: 500;
+            font-size: 0.9rem;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            text-decoration: none;
+            border: none;
+            font-family: inherit;
+        }
+
+        .btn-primary {
+            background: #1a3b5c;
+            color: white;
+        }
+
+        .btn-primary:hover {
+            background: #0f2a44;
+            transform: translateY(-1px);
+        }
+
+        .btn-outline {
+            background: transparent;
+            border: 1.5px solid #1a3b5c;
+            color: #1a3b5c;
+        }
+
+        .btn-outline:hover {
+            background: #f0f4f9;
+        }
+
+        .btn-danger {
+            background: #dc2626;
+            color: white;
+        }
+
+        .btn-danger:hover {
+            background: #b91c1c;
+        }
+
+        .btn-sm {
+            padding: 6px 16px;
+            font-size: 0.8rem;
+        }
+
+        .header {
+            border-bottom: 1px solid #eef2f6;
+            background: white;
+            position: sticky;
+            top: 0;
+            z-index: 100;
+            padding: 16px 0;
+        }
+
+        .nav {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 20px;
+        }
+
+        .logo {
+            font-size: 1.5rem;
+            font-weight: 700;
+            color: #1a3b5c;
+        }
+
+        .nav-links {
+            display: flex;
+            gap: 24px;
+            align-items: center;
+            flex-wrap: wrap;
+        }
+
+        .nav-links a {
+            text-decoration: none;
+            color: #2c3e4e;
+            font-weight: 500;
+        }
+
+        .nav-links a:hover {
+            color: #1a3b5c;
+        }
+
+        .user-menu {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+            background: #f8fafc;
+            padding: 8px 16px;
+            border-radius: 40px;
+        }
+
+        .user-badge {
+            background: #1a3b5c;
+            color: white;
+            padding: 6px 12px;
+            border-radius: 40px;
+            font-size: 0.8rem;
+            font-weight: 500;
+        }
+
+        /* Hero */
+        .hero {
+            padding: 60px 0 40px;
+            background: linear-gradient(135deg, #f8fafc 0%, #ffffff 100%);
+        }
+
+        .hero-grid {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 48px;
+        }
+
+        .hero-content {
+            flex: 1;
+        }
+
+        .hero-stats {
+            flex: 0.7;
+            background: #f8fafc;
+            padding: 28px;
+            border-radius: 20px;
+            border: 1px solid #eef2f6;
+        }
+
+        .stat-item {
+            margin-bottom: 20px;
+        }
+
+        .stat-number {
+            font-size: 2rem;
+            font-weight: 700;
+            color: #1a3b5c;
+        }
+
+        /* Формы */
+        .auth-modal {
+            display: none;
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0,0,0,0.5);
+            z-index: 1000;
+            justify-content: center;
+            align-items: center;
+        }
+
+        .auth-modal.active {
+            display: flex;
+        }
+
+        .auth-card {
+            background: white;
+            border-radius: 24px;
+            padding: 32px;
+            max-width: 480px;
+            width: 90%;
+            max-height: 90vh;
+            overflow-y: auto;
+        }
+
+        .auth-tabs {
+            display: flex;
+            gap: 16px;
+            margin-bottom: 24px;
+            border-bottom: 2px solid #eef2f6;
+        }
+
+        .auth-tab {
+            padding: 10px 20px;
+            cursor: pointer;
+            border: none;
+            background: none;
+            font-weight: 600;
+            color: #6c86a3;
+        }
+
+        .auth-tab.active {
+            color: #1a3b5c;
+            border-bottom: 2px solid #1a3b5c;
+            margin-bottom: -2px;
+        }
+
+        .auth-form {
+            display: none;
+        }
+
+        .auth-form.active {
+            display: block;
+        }
+
+        .form-group {
+            margin-bottom: 20px;
+        }
+
+        label {
+            display: block;
+            margin-bottom: 8px;
+            font-weight: 500;
+            font-size: 0.9rem;
+        }
+
+        input, select, textarea {
+            width: 100%;
+            padding: 12px 16px;
+            border: 1px solid #cfdfed;
+            border-radius: 10px;
+            font-family: inherit;
+            font-size: 0.95rem;
+        }
+
+        input:focus, select:focus, textarea:focus {
+            outline: none;
+            border-color: #1a3b5c;
+        }
+
+        .alert {
+            padding: 12px 16px;
+            border-radius: 10px;
+            margin-bottom: 20px;
+            font-size: 0.9rem;
+        }
+
+        .alert.success {
+            background: #e6f7e6;
+            color: #2a5c2a;
+            border-left: 4px solid #2a7a2a;
+        }
+
+        .alert.error {
+            background: #fee9e6;
+            color: #b13b2d;
+            border-left: 4px solid #c23d2e;
+        }
+
+        /* Вакансии */
+        .vacancies-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(380px, 1fr));
+            gap: 24px;
+            margin: 40px 0;
+        }
+
+        .vacancy-card {
+            border: 1px solid #eef2f6;
+            border-radius: 20px;
+            padding: 24px;
+            transition: all 0.2s;
+            background: white;
+        }
+
+        .vacancy-card:hover {
+            border-color: #cbdcec;
+            box-shadow: 0 8px 20px rgba(0,0,0,0.04);
+        }
+
+        .vacancy-title {
+            font-size: 1.2rem;
+            font-weight: 700;
+            margin-bottom: 8px;
+        }
+
+        .vacancy-salary {
+            color: #1a3b5c;
+            font-weight: 600;
+            margin: 12px 0;
+        }
+
+        .badge {
+            background: #eef2ff;
+            padding: 4px 12px;
+            border-radius: 40px;
+            font-size: 0.7rem;
+            font-weight: 500;
+            display: inline-block;
+            margin-right: 8px;
+            margin-bottom: 8px;
+        }
+
+        /* Отклики (для менеджера) */
+        .responses-table {
+            width: 100%;
+            border-collapse: collapse;
+            background: white;
+            border-radius: 16px;
+            overflow: hidden;
+        }
+
+        .responses-table th,
+        .responses-table td {
+            padding: 14px 16px;
+            text-align: left;
+            border-bottom: 1px solid #eef2f6;
+        }
+
+        .responses-table th {
+            background: #f8fafc;
+            font-weight: 600;
+        }
+
+        .status-badge {
+            padding: 4px 12px;
+            border-radius: 40px;
+            font-size: 0.7rem;
+            font-weight: 500;
+        }
+
+        .status-new { background: #fee2e2; color: #b91c1c; }
+        .status-review { background: #fef3c7; color: #b45309; }
+        .status-interview { background: #dbeafe; color: #1e40af; }
+        .status-hired { background: #dcfce7; color: #166534; }
+        .status-rejected { background: #f3f4f6; color: #4b5563; }
+
+        section {
+            padding: 60px 0;
+            border-bottom: 1px solid #f0f2f5;
+        }
+
+        .section-title {
+            text-align: center;
+            margin-bottom: 40px;
+        }
+
+        .footer {
+            background: #1a1f2e;
+            color: #a0b3c9;
+            padding: 48px 0 32px;
+        }
+
+        .footer-bottom {
+            text-align: center;
+            padding-top: 32px;
+            border-top: 1px solid #2d3748;
+            font-size: 0.85rem;
+        }
+
+        @media (max-width: 768px) {
+            .container { padding: 0 20px; }
+            h1 { font-size: 2rem; }
+            .hero-grid { flex-direction: column; }
+            .vacancies-grid { grid-template-columns: 1fr; }
+            .responses-table { font-size: 0.8rem; }
+            .responses-table td, .responses-table th { padding: 8px; }
+        }
+    </style>
+</head>
+<body>
+
+<header class="header">
+    <div class="container nav">
+        <div class="logo">HR Partner</div>
+        <div class="nav-links">
+            <a href="#vacancies">Вакансии</a>
+            <?php if ($isLoggedIn && $currentUser['role'] === 'recruiter'): ?>
+                <a href="#responses">📋 Отклики <span style="background:red; color:white; border-radius:20px; padding:2px 8px; font-size:11px;">менеджер</span></a>
+            <?php endif; ?>
+            <a href="#contact">Контакты</a>
+            <?php if ($isLoggedIn): ?>
+                <div class="user-menu">
+                    <span>👋 <?php echo htmlspecialchars($currentUser['full_name']); ?></span>
+                    <span class="user-badge"><?php echo $currentUser['role'] === 'recruiter' ? 'Менеджер' : ($currentUser['role'] === 'employer' ? 'Работодатель' : 'Соискатель'); ?></span>
+                    <a href="?logout=1" class="btn btn-outline btn-sm">Выйти</a>
+                </div>
+            <?php else: ?>
+                <button onclick="openAuthModal()" class="btn btn-primary">Войти / Регистрация</button>
+            <?php endif; ?>
+        </div>
+    </div>
+</header>
+
+<main>
+    <!-- Hero -->
+    <section class="hero">
+        <div class="container hero-grid">
+            <div class="hero-content">
+                <h1>Найдите работу мечты<br> или идеального сотрудника</h1>
+                <p style="font-size: 1.1rem; color: #2c4e6e; margin-bottom: 32px;">
+                    Профессиональное кадровое агентство. Более 500 успешных кейсов.
+                </p>
+                <div style="display: flex; gap: 16px; flex-wrap: wrap;">
+                    <a href="#vacancies" class="btn btn-primary">Смотреть вакансии</a>
+                    <?php if (!$isLoggedIn): ?>
+                        <button onclick="openAuthModal()" class="btn btn-outline">Зарегистрироваться</button>
+                    <?php endif; ?>
+                </div>
+            </div>
+            <div class="hero-stats">
+                <div class="stat-item">
+                    <div class="stat-number">98%</div>
+                    <div>успешных закрытий</div>
+                </div>
+                <div class="stat-item">
+                    <div class="stat-number">500+</div>
+                    <div>реализованных проектов</div>
+                </div>
+                <div class="stat-item">
+                    <div class="stat-number">1500+</div>
+                    <div>трудоустроенных кандидатов</div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Вакансии -->
+    <section id="vacancies">
+        <div class="container">
+            <div class="section-title">
+                <h2>Актуальные вакансии</h2>
+                <p>Выберите подходящую позицию и откликнитесь прямо сейчас</p>
+            </div>
+            <div class="vacancies-grid">
+                <?php
+                // Получаем вакансии из БД
+                $stmt = $pdo->query("SELECT * FROM vacancies WHERE is_active = 1 ORDER BY priority DESC, created_at DESC LIMIT 6");
+                $vacancies = $stmt->fetchAll();
+                
+                if (count($vacancies) > 0):
+                    foreach ($vacancies as $vacancy):
+                ?>
+                <div class="vacancy-card">
+                    <div class="vacancy-title"><?php echo htmlspecialchars($vacancy['title']); ?></div>
+                    <div class="vacancy-salary">💰 <?php echo htmlspecialchars($vacancy['salary_text'] ?: $vacancy['salary_min'] . ' - ' . $vacancy['salary_max'] . ' ₽'); ?></div>
+                    <div>
+                        <span class="badge">📍 <?php echo htmlspecialchars($vacancy['location']); ?></span>
+                        <span class="badge">💼 <?php echo $vacancy['employment_type'] === 'full' ? 'Полная занятость' : 'Проект'; ?></span>
+                    </div>
+                    <p style="margin: 12px 0; font-size: 0.9rem; color: #5a6e7c;"><?php echo htmlspecialchars(substr($vacancy['description'], 0, 120)) . '...'; ?></p>
+                    
+                    <?php if ($isLoggedIn && $currentUser['role'] === 'candidate'): ?>
+                        <button onclick="openResponseForm(<?php echo $vacancy['id']; ?>, '<?php echo htmlspecialchars($vacancy['title']); ?>')" class="btn btn-primary" style="width:100%; margin-top:12px;">📩 Откликнуться</button>
+                    <?php elseif ($isLoggedIn && $currentUser['role'] !== 'candidate'): ?>
+                        <button class="btn btn-outline" style="width:100%; margin-top:12px;" disabled>Отклики только для соискателей</button>
+                    <?php elseif (!$isLoggedIn): ?>
+                        <button onclick="openAuthModal()" class="btn btn-outline" style="width:100%; margin-top:12px;">🔑 Войдите, чтобы откликнуться</button>
+                    <?php endif; ?>
+                </div>
+                <?php
+                    endforeach;
+                else:
+                ?>
+                    <p style="text-align:center; grid-column:1/-1;">Вакансии загружаются. Загляните позже!</p>
+                <?php endif; ?>
+            </div>
+        </div>
+    </section>
+
+    <!-- Отклики (только для менеджера) -->
+    <?php if ($isLoggedIn && $currentUser['role'] === 'recruiter'): ?>
+    <section id="responses">
+        <div class="container">
+            <div class="section-title">
+                <h2>📋 Управление откликами</h2>
+                <p>Здесь отображаются все отклики соискателей на вакансии</p>
+            </div>
+            
+            <?php
+            // Получаем все отклики с информацией о вакансии и кандидате
+            $stmt = $pdo->query("
+                SELECT r.*, v.title as vacancy_title, v.location, 
+                       u.full_name as candidate_name, u.email as candidate_email
+                FROM responses r
+                JOIN vacancies v ON r.vacancy_id = v.id
+                JOIN users u ON r.candidate_id = u.id
+                ORDER BY r.created_at DESC
+            ");
+            $responses = $stmt->fetchAll();
+            ?>
+            
+            <?php if (count($responses) > 0): ?>
+                <table class="responses-table">
+                    <thead>
+                        <tr>
+                            <th>Дата</th>
+                            <th>Кандидат</th>
+                            <th>Вакансия</th>
+                            <th>Сопроводительное</th>
+                            <th>Статус</th>
+                            <th>Действия</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <?php foreach ($responses as $response): ?>
+                        <tr>
+                            <td><?php echo date('d.m.Y', strtotime($response['created_at'])); ?></td>
+                            <td>
+                                <strong><?php echo htmlspecialchars($response['candidate_name']); ?></strong><br>
+                                <small><?php echo htmlspecialchars($response['candidate_email']); ?></small>
+                            </td>
+                            <td>
+                                <?php echo htmlspecialchars($response['vacancy_title']); ?><br>
+                                <small><?php echo htmlspecialchars($response['location']); ?></small>
+                            </td>
+                            <td style="max-width: 250px;">
+                                <?php echo htmlspecialchars(substr($response['cover_letter'] ?? '', 0, 80)); ?>...
+                            </td>
+                            <td>
+                                <span class="status-badge status-<?php echo $response['status']; ?>">
+                                    <?php 
+                                        $statuses = ['new' => 'Новый', 'review' => 'На рассмотрении', 'interview' => 'Приглашён', 'hired' => 'Принят', 'rejected' => 'Отклонён'];
+                                        echo $statuses[$response['status']] ?? $response['status'];
+                                    ?>
+                                </span>
+                            </td>
+                            <td>
+                                <form method="POST" style="display:inline;">
+                                    <input type="hidden" name="response_id" value="<?php echo $response['id']; ?>">
+                                    <select name="new_status" onchange="this.form.submit()" style="padding: 6px; font-size: 0.8rem;">
+                                        <option value="new" <?php echo $response['status'] === 'new' ? 'selected' : ''; ?>>Новый</option>
+                                        <option value="review" <?php echo $response['status'] === 'review' ? 'selected' : ''; ?>>На рассмотрении</option>
+                                        <option value="interview" <?php echo $response['status'] === 'interview' ? 'selected' : ''; ?>>Пригласить</option>
+                                        <option value="hired" <?php echo $response['status'] === 'hired' ? 'selected' : ''; ?>>Принять</option>
+                                        <option value="rejected" <?php echo $response['status'] === 'rejected' ? 'selected' : ''; ?>>Отклонить</option>
+                                    </select>
+                                    <input type="hidden" name="update_response_status" value="1">
+                                </form>
+                            </td>
+                        </tr>
+                        <?php endforeach; ?>
+                    </tbody>
+                </table>
+            <?php else: ?>
+                <p style="text-align:center; padding: 40px;">Пока нет откликов</p>
+            <?php endif; ?>
+        </div>
+    </section>
+    <?php endif; ?>
+
+    <!-- Контакты -->
+    <section id="contact">
+        <div class="container">
+            <div class="section-title">
+                <h2>Свяжитесь с нами</h2>
+                <p>Остались вопросы? Напишите нам!</p>
+            </div>
+            <div style="max-width: 500px; margin: 0 auto; text-align: center;">
+                <p>📞 +7 (495) 123-45-67</p>
+                <p>✉️ hello@hrpartner.ru</p>
+                <p>📍 Москва, ул. Тверская, 22</p>
+            </div>
+        </div>
+    </section>
+</main>
+
+<footer class="footer">
+    <div class="container">
+        <div class="footer-bottom">
+            <p>© 2025 HR Partner — Кадровое агентство. Все права защищены.</p>
+        </div>
+    </div>
+</footer>
+
+<!-- Модальное окно авторизации -->
+<div id="authModal" class="auth-modal">
+    <div class="auth-card">
+        <div class="auth-tabs">
+            <button class="auth-tab active" onclick="switchAuthTab('login')">Вход</button>
+            <button class="auth-tab" onclick="switchAuthTab('register')">Регистрация</button>
+            <button style="margin-left:auto; background:none; border:none; font-size:24px; cursor:pointer;" onclick="closeAuthModal()">&times;</button>
+        </div>
+        
+        <!-- Форма входа -->
+        <div id="loginForm" class="auth-form active">
+            <?php if ($loginError): ?>
+                <div class="alert error"><?php echo $loginError; ?></div>
+            <?php endif; ?>
+            <form method="POST">
+                <div class="form-group">
+                    <label>Email</label>
+                    <input type="email" name="email" required>
+                </div>
+                <div class="form-group">
+                    <label>Пароль</label>
+                    <input type="password" name="password" required>
+                </div>
+                <button type="submit" name="login" class="btn btn-primary" style="width:100%;">Войти</button>
+            </form>
+        </div>
+        
+        <!-- Форма регистрации -->
+        <div id="registerForm" class="auth-form">
+            <?php if ($regError): ?>
+                <div class="alert error"><?php echo $regError; ?></div>
+            <?php endif; ?>
+            <?php if ($regSuccess): ?>
+                <div class="alert success"><?php echo $regSuccess; ?></div>
+            <?php endif; ?>
+            <form method="POST">
+                <div class="form-group">
+                    <label>ФИО</label>
+                    <input type="text" name="full_name" required>
+                </div>
+                <div class="form-group">
+                    <label>Email</label>
+                    <input type="email" name="email" required>
+                </div>
+                <div class="form-group">
+                    <label>Роль</label>
+                    <select name="role" required>
+                        <option value="candidate">👤 Соискатель (ищу работу)</option>
+                        <option value="employer">🏢 Работодатель (ищу сотрудников)</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Пароль (мин. 6 символов)</label>
+                    <input type="password" name="password" required>
+                </div>
+                <div class="form-group">
+                    <label>Подтвердите пароль</label>
+                    <input type="password" name="password_confirm" required>
+                </div>
+                <button type="submit" name="register" class="btn btn-primary" style="width:100%;">Зарегистрироваться</button>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- Модальное окно отклика -->
+<div id="responseModal" class="auth-modal">
+    <div class="auth-card">
+        <h3 id="responseVacancyTitle" style="margin-bottom: 20px;">Отклик на вакансию</h3>
+        <?php echo $responseMessage; ?>
+        <form method="POST">
+            <input type="hidden" name="vacancy_id" id="responseVacancyId">
+            <div class="form-group">
+                <label>Сопроводительное письмо</label>
+                <textarea name="cover_letter" rows="5" placeholder="Расскажите о себе, своём опыте и почему вы подходите на эту позицию..." required></textarea>
+            </div>
+            <button type="submit" name="respond_vacancy" class="btn btn-primary" style="width:100%;">Отправить отклик</button>
+            <button type="button" onclick="closeResponseModal()" class="btn btn-outline" style="width:100%; margin-top:12px;">Отмена</button>
+        </form>
+    </div>
+</div>
+
+<script>
+    function openAuthModal() {
+        document.getElementById('authModal').classList.add('active');
+    }
+    
+    function closeAuthModal() {
+        document.getElementById('authModal').classList.remove('active');
+    }
+    
+    function switchAuthTab(tab) {
+        const loginForm = document.getElementById('loginForm');
+        const registerForm = document.getElementById('registerForm');
+        const tabs = document.querySelectorAll('.auth-tab');
+        
+        tabs.forEach(t => t.classList.remove('active'));
+        
+        if (tab === 'login') {
+            loginForm.classList.add('active');
+            registerForm.classList.remove('active');
+            tabs[0].classList.add('active');
+        } else {
+            loginForm.classList.remove('active');
+            registerForm.classList.add('active');
+            tabs[1].classList.add('active');
+        }
+    }
+    
+    function openResponseForm(vacancyId, vacancyTitle) {
+        document.getElementById('responseVacancyId').value = vacancyId;
+        document.getElementById('responseVacancyTitle').innerHTML = 'Отклик на вакансию: ' + vacancyTitle;
+        document.getElementById('responseModal').classList.add('active');
+    }
+    
+    function closeResponseModal() {
+        document.getElementById('responseModal').classList.remove('active');
+    }
+    
+    // Закрытие модалок по клику вне области
+    window.onclick = function(event) {
+        const authModal = document.getElementById('authModal');
+        const responseModal = document.getElementById('responseModal');
+        if (event.target === authModal) closeAuthModal();
+        if (event.target === responseModal) closeResponseModal();
+    }
+</script>
+</body>
+</html>
